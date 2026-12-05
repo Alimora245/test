@@ -116,7 +116,7 @@ class _Display extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Container(
       alignment: Alignment.bottomRight,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.end,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -124,18 +124,25 @@ class _Display extends StatelessWidget {
           Text(
             calc.history,
             key: const ValueKey('history'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 24, color: scheme.onSurfaceVariant),
           ),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              calc.display,
-              key: const ValueKey('display'),
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 72,
-                fontWeight: FontWeight.w300,
-                color: calc.hasError ? scheme.error : scheme.onSurface,
+          // Flexible + FittedBox shrinks the number to fit both the width
+          // and the height left over on small screens.
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.bottomRight,
+              child: Text(
+                calc.display,
+                key: const ValueKey('display'),
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 72,
+                  fontWeight: FontWeight.w300,
+                  color: calc.hasError ? scheme.error : scheme.onSurface,
+                ),
               ),
             ),
           ),
