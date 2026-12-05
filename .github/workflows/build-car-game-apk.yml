@@ -1,0 +1,65 @@
+name: Build Car Game APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'car_game/**'
+      - '.github/workflows/build-car-game-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-car-game-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: car_game
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android project if missing
+        run: |
+          if [ ! -d android ]; then
+            flutter create . --platforms android --project-name car_game --org com.example
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: car-game-apk-${{ github.sha }}
+          path: car_game/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30

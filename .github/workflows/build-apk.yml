@@ -3,6 +3,9 @@ name: Build APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'car_game/**'
+      - '.github/workflows/build-car-game-apk.yml'
   workflow_dispatch:
 
 permissions:

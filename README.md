@@ -29,3 +29,7 @@ flutter pub get
 flutter test
 flutter run
 ```
+
+## Car game
+
+The `car_game/` folder holds a separate app: an open-world driving game. See [car_game/README.md](car_game/README.md).
