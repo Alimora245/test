@@ -14,9 +14,12 @@ class CalculatorApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.orange,
+          seedColor: Colors.blue,
           brightness: Brightness.dark,
+          // Deep blue background.
+          surface: const Color(0xFF0D2A5C),
         ),
+        scaffoldBackgroundColor: const Color(0xFF0D2A5C),
         useMaterial3: true,
       ),
       home: const CalculatorScreen(),
