@@ -1,29 +1,27 @@
 # مغيّر الصوت (Voice Changer)
 
-Android app that changes the voice in a video into a cloned voice. You talk in the video, and the app swaps your voice for the cloned one, keeping your words, timing and tone.
+Android app that changes the voice in a video into another person's voice. You talk in the video, and the app swaps your voice for theirs, keeping your words and timing. Use it only with the voice of someone who has agreed to it.
 
-It uses [ElevenLabs](https://elevenlabs.io) for the voice: their voice cloning makes the voice from a few minutes of recordings, and their speech-to-speech model turns your speech into that voice. Clone only the voice of someone who has agreed to it.
+## Two services
 
-## What you need
+- **Free (default):** [Seed-VC](https://huggingface.co/spaces/Plachta/Seed-VC), an open-source voice conversion model, through its free demo on Hugging Face. It needs just one 10–25 second recording of the target voice. Free GPU time per day is limited. A free Hugging Face access token (Settings → Access Tokens on huggingface.co) gives more. The demo can be asleep, busy or changed by its owner, and quality is below the paid option. Recordings are uploaded to that public demo.
+- **ElevenLabs (paid):** best quality. Needs a plan with voice cloning and an API key.
 
-1. An ElevenLabs account on a plan that includes voice cloning.
-2. An API key: on elevenlabs.io, open Settings → API Keys.
-3. Clear recordings of the person's voice, 1 to 5 minutes in total, with no music or noise.
+The app reads the free service's API from the service itself when it first connects. It looks for the endpoint that takes two audio files (your speech and the voice sample) and uses the service's defaults for the other settings. Another Gradio voice conversion Space can be used by putting its URL in the advanced settings.
 
 ## How it works
 
-1. Paste the API key, then either pick a voice already in your account or clone a new one from recordings.
-2. Pick a video from the gallery or record one.
-3. Tap "غيّر صوتي". The app takes the sound out of the video (FFmpeg), sends it to ElevenLabs, and puts the new voice back on the video.
+1. Choose the service and give it the voice: a recording for the free service, or an API key and voice for ElevenLabs.
+2. Pick a video from the gallery or record one. Short videos (under a minute) work best on the free service.
+3. Tap "غيّر صوتي". The app takes the sound out of the video (FFmpeg), sends it to the service, and puts the new voice back on the video.
 4. Watch the result and save it to the gallery.
-
-The API key is stored on the phone (shared preferences). ElevenLabs charges per character/minute of audio converted, so long videos use more credit.
 
 ## Files
 
-- `lib/eleven_labs.dart`: ElevenLabs API calls (list voices, clone a voice, speech to speech)
+- `lib/free_voice.dart`: the free service (Gradio API on Hugging Face Spaces)
+- `lib/eleven_labs.dart`: ElevenLabs API calls
 - `lib/media_tools.dart`: FFmpeg commands to take out and replace a video's sound
-- `lib/settings.dart`: saved API key and chosen voice
+- `lib/settings.dart`: saved settings
 - `lib/main.dart`: the screen
 
 GitHub Actions builds an APK on every push to `main` that changes this folder (workflow `Build Voice Changer APK`).

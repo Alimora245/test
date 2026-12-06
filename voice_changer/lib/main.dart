@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
 import 'eleven_labs.dart';
+import 'free_voice.dart';
 import 'media_tools.dart';
 import 'settings.dart';
 
@@ -55,6 +57,10 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   late final TextEditingController _keyController =
       TextEditingController(text: widget.settings.apiKey);
+  late final TextEditingController _spaceController =
+      TextEditingController(text: widget.settings.spaceUrl);
+  late final TextEditingController _tokenController =
+      TextEditingController(text: widget.settings.hfToken);
 
   Settings get _settings => widget.settings;
 
@@ -69,15 +75,17 @@ class _HomeScreenState extends State<HomeScreen> {
       _step == _Step.converting ||
       _step == _Step.merging;
 
-  bool get _ready =>
-      _settings.apiKey.isNotEmpty &&
-      _settings.voiceId != null &&
-      _videoPath != null &&
-      !_busy;
+  bool get _voiceReady => _settings.service == VoiceService.free
+      ? _settings.referencePath != null && _settings.consent
+      : _settings.apiKey.isNotEmpty && _settings.voiceId != null;
+
+  bool get _ready => _voiceReady && _videoPath != null && !_busy;
 
   @override
   void dispose() {
     _keyController.dispose();
+    _spaceController.dispose();
+    _tokenController.dispose();
     _player?.dispose();
     super.dispose();
   }
@@ -93,6 +101,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String _describe(Object error) {
     if (error is ElevenLabsException) return error.message;
+    if (error is FreeVoiceException) return error.message;
     if (error is MediaException) return error.message;
     if (error is SocketException) return 'ما فيه اتصال بالإنترنت.';
     return 'صار خطأ: $error';
@@ -219,28 +228,67 @@ class _HomeScreenState extends State<HomeScreen> {
     await _setPlayer(file.path);
   }
 
+  Future<void> _pickReference() async {
+    final files = await FilePicker.pickFiles(type: FileType.audio);
+    if (files.isEmpty || files.first.path == null) return;
+    final picked = files.first;
+    final dir = await getApplicationDocumentsDirectory();
+    final dot = picked.name.lastIndexOf('.');
+    final ext = dot == -1 ? 'mp3' : picked.name.substring(dot + 1);
+    final saved = '${dir.path}/reference_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await File(picked.path!).copy(saved);
+    setState(() => _settings.setReference(saved, picked.name));
+  }
+
+  /// Turns [speech] (MP3 bytes) into the chosen voice. Returns the audio
+  /// and its file extension.
+  Future<ConvertedAudio> _changeVoice(Uint8List speech) async {
+    if (_settings.service == VoiceService.free) {
+      final client = FreeVoiceClient(
+        spaceUrl: _settings.spaceUrl.isEmpty ? null : _settings.spaceUrl,
+        token: _settings.hfToken,
+      );
+      try {
+        final reference = _settings.referencePath!;
+        return await client.convert(
+          source: speech,
+          sourceName: 'speech.mp3',
+          reference: await File(reference).readAsBytes(),
+          referenceName: reference.split('/').last,
+        );
+      } finally {
+        client.close();
+      }
+    }
+    final client = _client();
+    try {
+      final bytes = await client.speechToSpeech(
+        voiceId: _settings.voiceId!,
+        audio: speech,
+      );
+      return (bytes: bytes, extension: 'mp3');
+    } finally {
+      client.close();
+    }
+  }
+
   Future<void> _convert() async {
     final video = _videoPath;
-    final voiceId = _settings.voiceId;
-    if (video == null || voiceId == null) return;
+    if (video == null || !_voiceReady) return;
 
-    final client = _client();
     try {
       final dir = await getTemporaryDirectory();
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final original = '${dir.path}/original_$stamp.mp3';
-      final newVoice = '${dir.path}/voice_$stamp.mp3';
       final out = '${dir.path}/changed_$stamp.mp4';
 
       setState(() => _step = _Step.extracting);
       await MediaTools.extractAudio(video, original);
 
       setState(() => _step = _Step.converting);
-      final converted = await client.speechToSpeech(
-        voiceId: voiceId,
-        audio: await File(original).readAsBytes(),
-      );
-      await File(newVoice).writeAsBytes(converted);
+      final converted = await _changeVoice(await File(original).readAsBytes());
+      final newVoice = '${dir.path}/voice_$stamp.${converted.extension}';
+      await File(newVoice).writeAsBytes(converted.bytes);
 
       setState(() => _step = _Step.merging);
       await MediaTools.replaceAudio(video, newVoice, out);
@@ -255,8 +303,6 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       setState(() => _step = _Step.idle);
       _showError(_describe(e));
-    } finally {
-      client.close();
     }
   }
 
@@ -286,53 +332,31 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           _section(
             number: 1,
-            title: 'الإعدادات',
+            title: 'الصوت',
             children: [
-              TextField(
-                key: const ValueKey('api-key'),
-                controller: _keyController,
-                obscureText: true,
-                textDirection: TextDirection.ltr,
-                decoration: const InputDecoration(
-                  labelText: 'مفتاح API من ElevenLabs',
-                  helperText: 'من موقع elevenlabs.io: الإعدادات ← API Keys',
-                  border: OutlineInputBorder(),
-                ),
-                onChanged: (v) => setState(() => _settings.apiKey = v),
+              SegmentedButton<VoiceService>(
+                segments: const [
+                  ButtonSegment(
+                    value: VoiceService.free,
+                    label: Text('مجاني'),
+                    icon: Icon(Icons.volunteer_activism),
+                  ),
+                  ButtonSegment(
+                    value: VoiceService.elevenLabs,
+                    label: Text('ElevenLabs (مدفوع)'),
+                    icon: Icon(Icons.workspace_premium),
+                  ),
+                ],
+                selected: {_settings.service},
+                onSelectionChanged: _busy
+                    ? null
+                    : (v) => setState(() => _settings.service = v.first),
               ),
               const SizedBox(height: 16),
-              Row(
-                children: [
-                  const Icon(Icons.record_voice_over),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _settings.voiceName == null
-                          ? 'ما اخترت صوت بعد'
-                          : 'الصوت: ${_settings.voiceName}',
-                      key: const ValueKey('voice-name'),
-                      style: const TextStyle(fontSize: 16),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _chooseVoice,
-                    icon: const Icon(Icons.list),
-                    label: const Text('اختر صوت من حسابك'),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: _busy ? null : _addVoice,
-                    icon: const Icon(Icons.add),
-                    label: const Text('استنسخ صوت جديد'),
-                  ),
-                ],
-              ),
+              if (_settings.service == VoiceService.free)
+                ..._freeSettings()
+              else
+                ..._elevenLabsSettings(),
             ],
           ),
           _section(
@@ -396,7 +420,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 8),
                 Text(switch (_step) {
                   _Step.extracting => 'أطلّع الصوت من الفيديو… (١ من ٣)',
-                  _Step.converting => 'أحوّل صوتك عند ElevenLabs… (٢ من ٣)',
+                  _Step.converting => _settings.service == VoiceService.free
+                      ? 'أحوّل صوتك بالخدمة المجانية… ممكن ياخذ دقيقة أو أكثر (٢ من ٣)'
+                      : 'أحوّل صوتك عند ElevenLabs… (٢ من ٣)',
                   _ => 'أركّب الصوت الجديد على الفيديو… (٣ من ٣)',
                 }),
               ],
@@ -421,10 +447,134 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   String _missingText() {
-    if (_settings.apiKey.isEmpty) return 'اكتب مفتاح API في الخطوة ١.';
-    if (_settings.voiceId == null) return 'اختر أو استنسخ الصوت في الخطوة ١.';
+    if (_settings.service == VoiceService.free) {
+      if (_settings.referencePath == null) return 'اختر تسجيل لصوت خالك في الخطوة ١.';
+      if (!_settings.consent) return 'أكّد موافقة صاحب الصوت في الخطوة ١.';
+    } else {
+      if (_settings.apiKey.isEmpty) return 'اكتب مفتاح API في الخطوة ١.';
+      if (_settings.voiceId == null) return 'اختر أو استنسخ الصوت في الخطوة ١.';
+    }
     return 'اختر فيديو في الخطوة ٢.';
   }
+
+  List<Widget> _freeSettings() => [
+        const Text(
+          'تحويل مجاني بنموذج Seed-VC المفتوح على Hugging Face. يكفي تسجيل واحد '
+          'لصوت خالك من ١٠ إلى ٢٥ ثانية، وهو يتكلم بوضوح بدون موسيقى أو ضجة.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            const Icon(Icons.graphic_eq),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _settings.referenceName == null
+                    ? 'ما اخترت تسجيل بعد'
+                    : 'التسجيل: ${_settings.referenceName}',
+                key: const ValueKey('reference-name'),
+                style: const TextStyle(fontSize: 16),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        FilledButton.tonalIcon(
+          onPressed: _busy ? null : _pickReference,
+          icon: const Icon(Icons.audio_file),
+          label: Text(
+            _settings.referenceName == null ? 'اختر تسجيل صوت خالك' : 'غيّر التسجيل',
+          ),
+        ),
+        CheckboxListTile(
+          key: const ValueKey('consent'),
+          value: _settings.consent,
+          onChanged: _busy ? null : (v) => setState(() => _settings.consent = v ?? false),
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          title: const Text('صاحب هذا الصوت عارف وموافق إن صوته يُستخدم'),
+        ),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: const Text('إعدادات متقدمة (اختياري)'),
+          children: [
+            TextField(
+              controller: _tokenController,
+              obscureText: true,
+              textDirection: TextDirection.ltr,
+              decoration: const InputDecoration(
+                labelText: 'توكن Hugging Face (مجاني)',
+                helperText: 'يعطيك وقت تحويل أكثر باليوم. من huggingface.co ← Settings ← Access Tokens',
+                helperMaxLines: 2,
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (v) => _settings.hfToken = v,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _spaceController,
+              textDirection: TextDirection.ltr,
+              decoration: const InputDecoration(
+                labelText: 'رابط الخدمة',
+                hintText: FreeVoiceClient.defaultSpaceUrl,
+                helperText: 'خلّه فاضي عشان يستخدم Seed-VC',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (v) => _settings.spaceUrl = v,
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ];
+
+  List<Widget> _elevenLabsSettings() => [
+        TextField(
+          key: const ValueKey('api-key'),
+          controller: _keyController,
+          obscureText: true,
+          textDirection: TextDirection.ltr,
+          decoration: const InputDecoration(
+            labelText: 'مفتاح API من ElevenLabs',
+            helperText: 'من موقع elevenlabs.io: الإعدادات ← API Keys',
+            border: OutlineInputBorder(),
+          ),
+          onChanged: (v) => setState(() => _settings.apiKey = v),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            const Icon(Icons.record_voice_over),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _settings.voiceName == null
+                    ? 'ما اخترت صوت بعد'
+                    : 'الصوت: ${_settings.voiceName}',
+                key: const ValueKey('voice-name'),
+                style: const TextStyle(fontSize: 16),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _chooseVoice,
+              icon: const Icon(Icons.list),
+              label: const Text('اختر صوت من حسابك'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _busy ? null : _addVoice,
+              icon: const Icon(Icons.add),
+              label: const Text('استنسخ صوت جديد'),
+            ),
+          ],
+        ),
+      ];
 
   Widget _section({
     required int number,

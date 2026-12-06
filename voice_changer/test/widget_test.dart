@@ -16,13 +16,41 @@ void main() {
   bool convertEnabled(WidgetTester tester) =>
       tester.widget<ButtonStyleButton>(find.byKey(const ValueKey('convert'))).enabled;
 
-  testWidgets('first launch asks for the API key', (tester) async {
+  testWidgets('starts on the free service and asks for a voice sample', (tester) async {
     final settings = await load(tester, {});
     await tester.pumpWidget(VoiceChangerApp(settings: settings));
 
-    expect(find.text('ما اخترت صوت بعد'), findsOneWidget);
-    expect(find.text('اكتب مفتاح API في الخطوة ١.'), findsOneWidget);
+    expect(settings.service, VoiceService.free);
+    expect(find.text('ما اخترت تسجيل بعد'), findsOneWidget);
+    expect(find.text('اختر تسجيل لصوت خالك في الخطوة ١.'), findsOneWidget);
     expect(convertEnabled(tester), isFalse);
+  });
+
+  testWidgets('free service with a sample needs consent, then a video', (tester) async {
+    final settings = await load(tester, {
+      'reference_path': '/data/reference.m4a',
+      'reference_name': 'uncle.m4a',
+    });
+    await tester.pumpWidget(VoiceChangerApp(settings: settings));
+
+    expect(find.text('التسجيل: uncle.m4a'), findsOneWidget);
+    expect(find.text('أكّد موافقة صاحب الصوت في الخطوة ١.'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('consent')));
+    await tester.pump();
+    expect(settings.consent, isTrue);
+    expect(find.text('اختر فيديو في الخطوة ٢.'), findsOneWidget);
+    expect(convertEnabled(tester), isFalse);
+  });
+
+  testWidgets('switching to ElevenLabs asks for the API key', (tester) async {
+    final settings = await load(tester, {});
+    await tester.pumpWidget(VoiceChangerApp(settings: settings));
+
+    await tester.tap(find.text('ElevenLabs (مدفوع)'));
+    await tester.pump();
+    expect(settings.service, VoiceService.elevenLabs);
+    expect(find.text('اكتب مفتاح API في الخطوة ١.'), findsOneWidget);
 
     await tester.enterText(find.byKey(const ValueKey('api-key')), '  abc  ');
     await tester.pump();
@@ -30,8 +58,9 @@ void main() {
     expect(find.text('اختر أو استنسخ الصوت في الخطوة ١.'), findsOneWidget);
   });
 
-  testWidgets('with key and voice it only needs a video', (tester) async {
+  testWidgets('ElevenLabs with key and voice only needs a video', (tester) async {
     final settings = await load(tester, {
+      'service': 'elevenlabs',
       'api_key': 'abc',
       'voice_id': 'v1',
       'voice_name': 'خالي',
