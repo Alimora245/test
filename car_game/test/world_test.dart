@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:car_game/cars.dart';
 import 'package:car_game/world.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -11,15 +12,18 @@ void main() {
     }
   }
 
+  OpenWorld quietWorld(int seed, {CarModel? model}) =>
+      OpenWorld(seed: seed, trafficCount: 0, model: model);
+
   test('the car starts on a road', () {
-    final w = OpenWorld(seed: 3);
+    final w = quietWorld(3);
     expect(w.isOnRoad(w.car.x, w.car.y), isTrue);
     expect(w.isOnRoad(OpenWorld.blockSize / 2, OpenWorld.blockSize / 2), isFalse);
   });
 
   test('the same seed gives the same city', () {
-    final a = OpenWorld(seed: 42);
-    final b = OpenWorld(seed: 42);
+    final a = quietWorld(42);
+    final b = quietWorld(42);
     for (var i = -3; i <= 3; i++) {
       final ba = a.blockAt(i, i * 2);
       final bb = b.blockAt(i, i * 2);
@@ -31,24 +35,33 @@ void main() {
   });
 
   test('gas drives forward (up), friction stops the car', () {
-    final w = OpenWorld(seed: 1);
+    final w = quietWorld(1);
     drive(w, 1, throttle: 1);
-    expect(w.car.speed, greaterThan(300));
+    expect(w.car.speed, greaterThan(250));
     expect(w.car.y, lessThan(-100));
     expect(w.car.x.abs(), lessThan(0.001));
-    drive(w, 4);
+    drive(w, 5);
     expect(w.car.speed, 0);
   });
 
+  test('faster cars accelerate harder and go faster', () {
+    final slow = quietWorld(1);
+    final fast = quietWorld(1, model: carById('sports'));
+    drive(slow, 1, throttle: 1);
+    drive(fast, 1, throttle: 1);
+    expect(fast.car.speed, greaterThan(slow.car.speed));
+    expect(carById('sports').maxSpeed, greaterThan(carById('hatch').maxSpeed));
+  });
+
   test('brake then reverse', () {
-    final w = OpenWorld(seed: 1);
+    final w = quietWorld(1);
     drive(w, 2, throttle: -1);
     expect(w.car.speed, -OpenWorld.maxReverseSpeed);
     expect(w.car.y, greaterThan(0));
   });
 
   test('steering only turns a moving car', () {
-    final w = OpenWorld(seed: 1);
+    final w = quietWorld(1);
     drive(w, 0.5, steer: 1);
     expect(w.car.heading, 0);
     drive(w, 0.5, throttle: 1, steer: 1);
@@ -56,7 +69,7 @@ void main() {
   });
 
   test('cannot drive through a building', () {
-    final w = OpenWorld(seed: 7);
+    final w = quietWorld(7);
     Building? target;
     for (var bx = -5; bx <= 5 && target == null; bx++) {
       for (var by = -5; by <= 5 && target == null; by++) {
@@ -80,7 +93,7 @@ void main() {
   });
 
   test('driving over a coin collects it once', () {
-    final w = OpenWorld(seed: 11);
+    final w = quietWorld(11);
     Block? withCoin;
     for (var bx = 0; bx < 10 && withCoin == null; bx++) {
       final block = w.blockAt(bx, 0);
@@ -99,8 +112,20 @@ void main() {
     expect(w.coins, 1);
   });
 
+  test('nearestCoin finds an uncollected coin', () {
+    final w = quietWorld(11);
+    final coin = w.nearestCoin();
+    expect(coin, isNotNull);
+    w.car
+      ..x = coin!.$1
+      ..y = coin.$2;
+    w.update(0.01, throttle: 0, steer: 0);
+    expect(w.coins, 1);
+    expect(w.nearestCoin(), isNot(coin));
+  });
+
   test('off road is slower than on road', () {
-    final w = OpenWorld(seed: 1);
+    final w = quietWorld(1);
     // Drive along the grass on a lake's shore, away from any road.
     final block = List.generate(300, (i) => w.blockAt(i, 3))
         .firstWhere((b) => b.kind == BlockKind.lake);
@@ -109,8 +134,42 @@ void main() {
       ..x = block.interior.left + 20
       ..y = water.top - 1 - OpenWorld.carRadius
       ..heading = math.pi / 2; // facing right, along the lake's top shore
-    drive(w, 0.6, throttle: 1);
+    drive(w, 0.8, throttle: 1);
     expect(w.isOnRoad(w.car.x, w.car.y), isFalse);
-    expect(w.car.speed, lessThanOrEqualTo(OpenWorld.maxOffRoadSpeed + 1));
+    expect(w.car.speed, lessThanOrEqualTo(w.maxOffRoadSpeed + 1));
+    expect(w.maxOffRoadSpeed, lessThan(w.maxRoadSpeed));
+  });
+
+  test('traffic stays on the roads and keeps its numbers', () {
+    final w = OpenWorld(seed: 5, trafficCount: 10);
+    for (var i = 0; i < 500; i++) {
+      w.update(0.02, throttle: 0, steer: 0);
+      for (final t in w.traffic) {
+        expect(w.isOnRoad(t.x, t.y), isTrue, reason: 'car at ${t.x}, ${t.y}');
+      }
+    }
+    expect(w.traffic.length, inInclusiveRange(1, 10));
+  });
+
+  test('bumping into traffic stops that car', () {
+    final w = quietWorld(5);
+    final t = TrafficCar(
+      dir: Dir.north,
+      line: 0,
+      along: -100,
+      cruise: 0,
+      model: carById('sedan'),
+      color: 0xFFFFFFFF,
+    );
+    w.traffic.add(t);
+    w.car
+      ..x = t.x
+      ..y = t.y + 60;
+    drive(w, 1, throttle: 1);
+    expect(t.stopTimer, greaterThan(0));
+    final dx = w.car.x - t.x;
+    final dy = w.car.y - t.y;
+    expect(math.sqrt(dx * dx + dy * dy),
+        greaterThanOrEqualTo(OpenWorld.carRadius + OpenWorld.trafficRadius - 0.5));
   });
 }

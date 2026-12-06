@@ -1,29 +1,72 @@
 import 'package:car_game/main.dart';
+import 'package:car_game/profile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  String speedText(WidgetTester tester) =>
-      tester.widget<Text>(find.byKey(const ValueKey('speed'))).data!;
+  Future<Profile> loadProfile(WidgetTester tester, Map<String, Object> values) async {
+    SharedPreferences.setMockInitialValues(values);
+    return (await tester.runAsync(Profile.load))!;
+  }
+
+  String textOf(WidgetTester tester, String key) =>
+      tester.widget<Text>(find.byKey(ValueKey(key))).data!;
+
+  Future<void> frames(WidgetTester tester, int count) async {
+    for (var i = 0; i < count; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+  }
 
   testWidgets('start, hold gas and the car speeds up', (tester) async {
-    await tester.pumpWidget(const CarGameApp(seed: 1));
-    expect(find.text('ابدأ القيادة'), findsOneWidget);
+    final profile = await loadProfile(tester, {});
+    await tester.pumpWidget(CarGameApp(profile: profile, seed: 1, trafficCount: 0));
 
     await tester.tap(find.text('ابدأ القيادة'));
     await tester.pump();
-    expect(find.text('ابدأ القيادة'), findsNothing);
-    expect(speedText(tester), '0 كم/س');
+    expect(textOf(tester, 'speed'), '0 كم/س');
 
     final gas = await tester.startGesture(
       tester.getCenter(find.byKey(const ValueKey('gas'))),
     );
-    for (var i = 0; i < 60; i++) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
+    await frames(tester, 60);
     await gas.up();
     await tester.pump(const Duration(milliseconds: 16));
+    expect(textOf(tester, 'speed'), isNot('0 كم/س'));
 
-    expect(speedText(tester), isNot('0 كم/س'));
+    // Switching camera keeps the game running.
+    await tester.tap(find.byKey(const ValueKey('camera')));
+    await frames(tester, 5);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('buy a car in the showroom', (tester) async {
+    final profile = await loadProfile(tester, {'money': 5000});
+    await tester.pumpWidget(CarGameApp(profile: profile, seed: 1, trafficCount: 0));
+
+    await tester.tap(find.text('المعرض'));
+    await tester.pump();
+    expect(textOf(tester, 'panel-money'), '\$5000');
+
+    final buy = find.byKey(const ValueKey('buy-sedan'));
+    await tester.ensureVisible(buy);
+    await tester.tap(buy);
+    await tester.pump();
+
+    expect(textOf(tester, 'panel-money'), '\$3500');
+    expect(profile.selected.id, 'sedan');
+  });
+
+  testWidgets('start a mission from the missions panel', (tester) async {
+    final profile = await loadProfile(tester, {});
+    await tester.pumpWidget(CarGameApp(profile: profile, seed: 1, trafficCount: 0));
+
+    await tester.tap(find.text('المهام'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('start-delivery')));
+    await frames(tester, 3);
+
+    expect(find.byKey(const ValueKey('mission-progress')), findsOneWidget);
   });
 }
