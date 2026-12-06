@@ -4,3 +4,4 @@ analyzer:
   exclude:
     # Separate Flutter project with its own analysis settings.
     - car_game/**
+    - voice_changer/**

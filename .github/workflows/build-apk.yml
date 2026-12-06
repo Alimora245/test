@@ -6,6 +6,8 @@ on:
     paths-ignore:
       - 'car_game/**'
       - '.github/workflows/build-car-game-apk.yml'
+      - 'voice_changer/**'
+      - '.github/workflows/build-voice-changer-apk.yml'
   workflow_dispatch:
 
 permissions:

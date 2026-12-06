@@ -1,0 +1,81 @@
+name: Build Voice Changer APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'voice_changer/**'
+      - '.github/workflows/build-voice-changer-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-voice-changer-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: voice_changer
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android project if missing
+        run: |
+          if [ ! -d android ]; then
+            flutter create . --platforms android --project-name voice_changer --org com.example
+          fi
+
+      - name: Configure Android project
+        run: |
+          manifest=android/app/src/main/AndroidManifest.xml
+          # Internet for ElevenLabs; storage for saving videos on Android 9 and older.
+          if ! grep -q 'android.permission.INTERNET' "$manifest"; then
+            sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n    <application android:requestLegacyExternalStorage="true"#' "$manifest"
+          fi
+          # FFmpeg needs Android 7 (API 24) or newer.
+          for f in android/app/build.gradle.kts android/app/build.gradle; do
+            if [ -f "$f" ]; then
+              sed -i -E 's/minSdk(Version)? *=? *flutter\.minSdkVersion/minSdk = 24/' "$f"
+            fi
+          done
+          grep -n 'permission\|<application' "$manifest"
+          grep -rn 'minSdk' android/app/build.gradle* || true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-changer-apk-${{ github.sha }}
+          path: voice_changer/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
