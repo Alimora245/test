@@ -109,7 +109,7 @@ void main() {
         auth = request.headers['Authorization'];
         final path = request.url.path;
         if (request.method == 'GET' && path == '/gradio_api/info') {
-          return http.Response(jsonEncode(_info), 200);
+          return http.Response.bytes(utf8.encode(jsonEncode(_info)), 200);
         }
         if (request.method == 'POST' && path == '/gradio_api/upload') {
           final body = latin1.decode(request.bodyBytes);
@@ -155,7 +155,7 @@ void main() {
   test('falls back to the older API paths', () async {
     final client = FreeVoiceClient(
       client: MockClient((request) async {
-        if (request.url.path == '/info') return http.Response(jsonEncode(_info), 200);
+        if (request.url.path == '/info') return http.Response.bytes(utf8.encode(jsonEncode(_info)), 200);
         return http.Response('', 404);
       }),
     );

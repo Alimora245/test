@@ -327,8 +327,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('مغيّر الصوت 🎙️')),
-      body: ListView(
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
+        child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _section(
             number: 1,
@@ -442,6 +444,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ],
+        ),
       ),
     );
   }
