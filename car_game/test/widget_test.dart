@@ -6,6 +6,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   Future<Profile> loadProfile(WidgetTester tester, Map<String, Object> values) async {
+    // Run at a typical phone size (360 x 780 logical pixels).
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues(values);
     return (await tester.runAsync(Profile.load))!;
   }
