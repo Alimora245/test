@@ -116,6 +116,20 @@ jobs:
           fi
           creds="$RUNNER_TEMP/firebase-service-account.json"
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$creds"
+          # Accept a base64-encoded key as well as the raw JSON.
+          if ! jq -e . "$creds" >/dev/null 2>&1; then
+            if base64 -d <<<"$FIREBASE_SERVICE_ACCOUNT" > "$creds.dec" 2>/dev/null && jq -e . "$creds.dec" >/dev/null 2>&1; then
+              mv "$creds.dec" "$creds"
+            else
+              echo "::error::FIREBASE_SERVICE_ACCOUNT is not valid JSON. Paste the whole service account key file."
+              exit 1
+            fi
+          fi
+          if [ "$(jq -r '.type // empty' "$creds")" != "service_account" ]; then
+            # Show only key names, never values, to help tell which file was pasted.
+            echo "::error::FIREBASE_SERVICE_ACCOUNT is not a service account key (type=$(jq -r '.type // "none"' "$creds"), keys: $(jq -r 'keys | join(", ")' "$creds")). In Google Cloud Console open IAM & Admin → Service Accounts → your account → Keys → Add key → JSON, and paste that file. google-services.json is a different file."
+            exit 1
+          fi
           export GOOGLE_APPLICATION_CREDENTIALS="$creds"
           project=$(jq -r .project_id "$creds")
 
