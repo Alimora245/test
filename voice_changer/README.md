@@ -25,3 +25,13 @@ The app reads the free service's API from the service itself when it first conne
 - `lib/main.dart`: the screen
 
 GitHub Actions builds an APK on every push to `main` that changes this folder (workflow `Build Voice Changer APK`).
+
+## Firebase App Distribution
+
+Pushes to `main` (and manual runs of the **Build Voice Changer APK** workflow) upload the APK to
+Firebase App Distribution. It needs:
+
+- The `FIREBASE_SERVICE_ACCOUNT` secret: the service account JSON key (role *Firebase App Distribution Admin*).
+- An Android app registered in that Firebase project with package `com.example.voice_changer`.
+- Optional repo variables: `FIREBASE_APP_ID` (skips the lookup by package name),
+  `FIREBASE_TESTER_GROUPS` (e.g. `testers`) and `FIREBASE_TESTERS` (comma-separated emails).

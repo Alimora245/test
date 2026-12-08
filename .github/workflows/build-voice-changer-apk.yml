@@ -71,7 +71,8 @@ jobs:
         run: flutter test
 
       - name: Build release APK
-        run: flutter build apk --release
+        # run_number as versionCode, so every build is a new Firebase release.
+        run: flutter build apk --release --build-number ${{ github.run_number }}
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -79,3 +80,64 @@ jobs:
           name: voice-changer-apk-${{ github.sha }}
           path: voice_changer/build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
+
+  publish:
+    needs: build
+    # Pushes to main, plus manual runs from the Actions tab.
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: main
+
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: voice-changer-apk-${{ github.sha }}
+          path: apk
+
+      - name: Publish to Firebase App Distribution
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          # Optional repo variables (Settings → Secrets and variables → Actions → Variables):
+          #   FIREBASE_APP_ID         e.g. 1:1234567890:android:abc123; looked up by package name if empty
+          #   FIREBASE_TESTER_GROUPS  comma-separated group aliases, e.g. testers
+          #   FIREBASE_TESTERS        comma-separated tester emails
+          FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
+          TESTER_GROUPS: ${{ vars.FIREBASE_TESTER_GROUPS }}
+          TESTERS: ${{ vars.FIREBASE_TESTERS }}
+          PACKAGE_NAME: com.example.voice_changer
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::error::The FIREBASE_SERVICE_ACCOUNT secret is empty or missing."
+            exit 1
+          fi
+          creds="$RUNNER_TEMP/firebase-service-account.json"
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$creds"
+          export GOOGLE_APPLICATION_CREDENTIALS="$creds"
+          project=$(jq -r .project_id "$creds")
+
+          npm install -g firebase-tools
+
+          app_id="$FIREBASE_APP_ID"
+          if [ -z "$app_id" ]; then
+            apps=$(firebase apps:list ANDROID --project "$project" --json)
+            app_id=$(jq -r --arg p "$PACKAGE_NAME" \
+              '[.result[] | select(.packageName == $p)][0].appId // empty' <<<"$apps")
+            if [ -z "$app_id" ]; then
+              registered=$(jq -r '[.result[].packageName] | join(", ")' <<<"$apps")
+              echo "::error::No Android app with package $PACKAGE_NAME in Firebase project $project (registered: ${registered:-none}). Register it in Firebase, or set the FIREBASE_APP_ID variable."
+              exit 1
+            fi
+          fi
+          echo "Distributing to $app_id in project $project"
+
+          subject=$(head -n 1 <<<"${COMMIT_MESSAGE:-}")
+          notes="[$GITHUB_REF_NAME] build $GITHUB_RUN_NUMBER${subject:+: $subject}"
+          args=(--app "$app_id" --release-notes "$notes")
+          if [ -n "$TESTER_GROUPS" ]; then args+=(--groups "$TESTER_GROUPS"); fi
+          if [ -n "$TESTERS" ]; then args+=(--testers "$TESTERS"); fi
+          firebase appdistribution:distribute apk/app-release.apk "${args[@]}"
+          rm -f "$creds"
