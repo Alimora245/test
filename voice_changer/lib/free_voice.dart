@@ -3,15 +3,30 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
-/// Error from the free voice service, with a message in Arabic.
-class FreeVoiceException implements Exception {
-  FreeVoiceException(this.message, [this.details]);
+/// What went wrong with the free voice service. The screen shows it in the
+/// user's language.
+enum FreeVoiceError {
+  asleep,
+  unreachable,
+  noEndpoint,
+  upload,
+  rejected,
+  noAudio,
+  download,
+  quota,
+  serviceError,
+  noResult,
+}
 
-  final String message;
+/// Error from the free voice service.
+class FreeVoiceException implements Exception {
+  FreeVoiceException(this.error, [this.details]);
+
+  final FreeVoiceError error;
   final String? details;
 
   @override
-  String toString() => 'FreeVoiceException: $message ${details ?? ''}';
+  String toString() => 'FreeVoiceException: ${error.name} ${details ?? ''}';
 }
 
 /// Converted audio and its file extension (e.g. "wav").
@@ -93,20 +108,16 @@ class FreeVoiceClient {
         break;
       }
       if (response.statusCode == 503 || response.statusCode == 502) {
-        throw FreeVoiceException(
-          'الخدمة المجانية نايمة أو تشتغل الحين. جرّب بعد دقيقة أو دقيقتين.',
-        );
+        throw FreeVoiceException(FreeVoiceError.asleep);
       }
     }
     if (info == null) {
-      throw FreeVoiceException('ما قدرت أوصل للخدمة المجانية. تأكد من الرابط والإنترنت.');
+      throw FreeVoiceException(FreeVoiceError.unreachable);
     }
 
     final endpoint = pickEndpoint(info);
     if (endpoint == null) {
-      throw FreeVoiceException(
-        'الخدمة ما فيها تحويل صوت بملفين (صوتك وصوت المرجع). جرّب رابط ثاني.',
-      );
+      throw FreeVoiceException(FreeVoiceError.noEndpoint);
     }
     return _endpoint = endpoint;
   }
@@ -173,7 +184,7 @@ class FreeVoiceClient {
       ..files.add(http.MultipartFile.fromBytes('files', bytes, filename: filename));
     final response = await http.Response.fromStream(await _client.send(request));
     if (response.statusCode != 200) {
-      throw FreeVoiceException('ما قدرت أرفع الملف للخدمة.', response.body);
+      throw FreeVoiceException(FreeVoiceError.upload, response.body);
     }
     final paths = jsonDecode(response.body) as List<dynamic>;
     return paths.first as String;
@@ -207,7 +218,7 @@ class FreeVoiceClient {
       body: jsonEncode({'data': data}),
     );
     if (start.statusCode != 200) {
-      throw FreeVoiceException('الخدمة رفضت الطلب.', start.body);
+      throw FreeVoiceException(FreeVoiceError.rejected, start.body);
     }
     final eventId = (jsonDecode(start.body) as Map<String, dynamic>)['event_id'] as String;
 
@@ -218,12 +229,12 @@ class FreeVoiceClient {
     final outputs = parseEvents(utf8.decode(result.bodyBytes));
     final url = lastFileUrl(outputs);
     if (url == null) {
-      throw FreeVoiceException('الخدمة ما رجّعت صوت.');
+      throw FreeVoiceException(FreeVoiceError.noAudio);
     }
 
     final download = await _client.get(Uri.parse(_absolute(url)), headers: _authHeaders);
     if (download.statusCode != 200) {
-      throw FreeVoiceException('ما قدرت أنزّل الصوت المحوّل.', download.body);
+      throw FreeVoiceException(FreeVoiceError.download, download.body);
     }
     return (bytes: download.bodyBytes, extension: _extension(url));
   }
@@ -261,9 +272,7 @@ class FreeVoiceClient {
         if (event == 'error') {
           final quota = payload.toLowerCase().contains('quota');
           throw FreeVoiceException(
-            quota
-                ? 'خلص الحد المجاني اليومي للخدمة. جرّب بكرة، أو حط توكن Hugging Face مجاني في الإعدادات.'
-                : 'الخدمة رجّعت خطأ. جرّب فيديو أقصر أو حاول بعد شوي.',
+            quota ? FreeVoiceError.quota : FreeVoiceError.serviceError,
             payload,
           );
         }
@@ -273,7 +282,7 @@ class FreeVoiceClient {
         }
       }
     }
-    if (last == null) throw FreeVoiceException('الخدمة ما رجّعت نتيجة.');
+    if (last == null) throw FreeVoiceException(FreeVoiceError.noResult);
     return last;
   }
 

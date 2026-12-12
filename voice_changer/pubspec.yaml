@@ -1,5 +1,5 @@
 name: voice_changer
-description: Changes the voice in a video to a cloned voice using ElevenLabs.
+description: Changes the voice in a video into another voice, free, with Seed-VC.
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -8,6 +8,8 @@ environment:
 
 dependencies:
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   ffmpeg_kit_flutter_new_audio: ^3.0.0
   file_picker: ^13.4.1

@@ -94,7 +94,7 @@ void main() {
         'event: error\ndata: "You have exceeded your GPU quota"\n\n',
       ),
       throwsA(isA<FreeVoiceException>()
-          .having((e) => e.message, 'message', contains('توكن'))),
+          .having((e) => e.error, 'error', FreeVoiceError.quota)),
     );
   });
 
@@ -169,7 +169,7 @@ void main() {
     );
     expect(
       client.discover,
-      throwsA(isA<FreeVoiceException>().having((e) => e.message, 'message', contains('دقيقة'))),
+      throwsA(isA<FreeVoiceException>().having((e) => e.error, 'error', FreeVoiceError.asleep)),
     );
   });
 }

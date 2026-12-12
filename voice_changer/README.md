@@ -2,27 +2,29 @@
 
 Android app that changes the voice in a video into another person's voice. You talk in the video, and the app swaps your voice for theirs, keeping your words and timing. Use it only with the voice of someone who has agreed to it.
 
-## Two services
-
-- **Free (default):** [Seed-VC](https://huggingface.co/spaces/Plachta/Seed-VC), an open-source voice conversion model, through its free demo on Hugging Face. It needs just one 10–25 second recording of the target voice. Free GPU time per day is limited. A free Hugging Face access token (Settings → Access Tokens on huggingface.co) gives more. The demo can be asleep, busy or changed by its owner, and quality is below the paid option. Recordings are uploaded to that public demo.
-- **ElevenLabs (paid):** best quality. Needs a plan with voice cloning and an API key.
-
-The app reads the free service's API from the service itself when it first connects. It looks for the endpoint that takes two audio files (your speech and the voice sample) and uses the service's defaults for the other settings. Another Gradio voice conversion Space can be used by putting its URL in the advanced settings.
-
 ## How it works
 
-1. Choose the service and give it the voice: a recording for the free service, or an API key and voice for ElevenLabs.
-2. Pick a video from the gallery or record one. Short videos (under a minute) work best on the free service.
-3. Tap "غيّر صوتي". The app takes the sound out of the video (FFmpeg), sends it to the service, and puts the new voice back on the video.
-4. Watch the result and save it to the gallery.
+The app uses [Seed-VC](https://huggingface.co/spaces/Plachta/Seed-VC), an open-source voice conversion model, through its free demo on Hugging Face. It needs one 10–25 second recording of the target voice. Free GPU time per day is limited; a free Hugging Face access token (Settings → Access Tokens on huggingface.co) gives more. The demo can be asleep, busy or changed by its owner. Recordings are uploaded to that public demo. Another Gradio voice conversion Space can be used by putting its URL in the advanced settings.
+
+1. **The new voice:** pick a recording of the person and confirm they agree.
+2. **The video:** pick one from the gallery or record one. Short videos (under a minute) work best.
+3. **The magic:** tap "Change my voice". The app takes the sound out of the video (FFmpeg), sends it to the service, and puts the new voice back on the video. Then save it to the gallery.
+
+## Look and language
+
+- Arabic (right to left) and English. It follows the device language; the "EN / ع" button or the settings sheet switches it.
+- Light, dark or automatic theme: the sun/moon button or the settings sheet.
+- Violet, pink and aqua colours that match the launcher icon.
 
 ## Files
 
-- `lib/free_voice.dart`: the free service (Gradio API on Hugging Face Spaces)
-- `lib/eleven_labs.dart`: ElevenLabs API calls
+- `lib/main.dart`: the screen and its widgets
+- `lib/l10n.dart`: all text in Arabic and English
+- `lib/theme.dart`: colours and the light and dark themes
+- `lib/free_voice.dart`: the voice service (Gradio API on Hugging Face Spaces)
 - `lib/media_tools.dart`: FFmpeg commands to take out and replace a video's sound
 - `lib/settings.dart`: saved settings
-- `lib/main.dart`: the screen
+- `assets/icon/`: the launcher icon
 
 GitHub Actions builds an APK on every push to `main` that changes this folder (workflow `Build Voice Changer APK`).
 
