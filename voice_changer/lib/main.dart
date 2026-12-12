@@ -272,9 +272,11 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       body: _Backdrop(
         child: SafeArea(
-          child: ListView(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-            children: [
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
               _Header(
                 active: _busy,
                 onSettings: _openSettings,
@@ -306,6 +308,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: _convertStep(s),
               ),
             ],
+            ),
           ),
         ),
       ),
@@ -634,7 +637,8 @@ class _Header extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: ShaderMask(
-                shaderCallback: (r) => AppColors.brandGradient.createShader(r),
+                shaderCallback: (r) => AppColors.brandGradient
+                    .createShader(r, textDirection: Directionality.of(context)),
                 child: Text(
                   s.appTitle,
                   style: const TextStyle(
@@ -797,17 +801,13 @@ class _StepCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final radius = BorderRadius.circular(28);
+    // The shadow sits on a plain box; the card itself is a Material so the
+    // switch and expansion rows inside can show their ink.
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: scheme.surface.withValues(alpha: dark ? 0.72 : 0.85),
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(
-          color: done
-              ? AppColors.aqua.withValues(alpha: 0.6)
-              : (dark ? Colors.white : AppColors.violet).withValues(alpha: 0.08),
-        ),
+        borderRadius: radius,
         boxShadow: [
           BoxShadow(
             color: AppColors.violet.withValues(alpha: dark ? 0.18 : 0.10),
@@ -816,7 +816,20 @@ class _StepCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Column(
+      child: Material(
+        color: scheme.surface.withValues(alpha: dark ? 0.72 : 0.85),
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(
+            color: done
+                ? AppColors.aqua.withValues(alpha: 0.6)
+                : (dark ? Colors.white : AppColors.violet).withValues(alpha: 0.08),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -856,6 +869,8 @@ class _StepCard extends StatelessWidget {
           const SizedBox(height: 14),
           ...children,
         ],
+          ),
+        ),
       ),
     );
   }
