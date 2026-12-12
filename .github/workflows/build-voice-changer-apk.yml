@@ -64,6 +64,12 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Set app icon and name
+        run: |
+          dart run flutter_launcher_icons
+          sed -i 's/android:label="[^"]*"/android:label="مغيّر الصوت"/' android/app/src/main/AndroidManifest.xml
+          grep -n 'android:label\|android:icon' android/app/src/main/AndroidManifest.xml
+
       - name: Analyze
         run: flutter analyze --no-fatal-infos
 
