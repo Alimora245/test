@@ -10,6 +10,16 @@ The app uses [Seed-VC](https://huggingface.co/spaces/Plachta/Seed-VC), an open-s
 2. **The video:** pick one from the gallery or record one. Short videos (under a minute) work best.
 3. **The magic:** tap "Change my voice". The app takes the sound out of the video (FFmpeg), sends it to the service, and puts the new voice back on the video. Then save it to the gallery.
 
+## Features
+
+- **Two modes.** *Effects* (the default) works on the phone with no internet and no limit: robot, chipmunk, monster, cave echo, radio, underwater, alien, stadium and reverse. *AI voice* turns your voice into the voice in a short sample, through the free online service.
+- **Noise cleanup.** An optional switch removes background noise before the change.
+- **Before and after.** Once done, switch the player between the original and the new voice.
+- **Save and share.** Save to the gallery, or share straight to any app.
+- **My videos.** Every finished video is kept in the app (top button) to play, share, save or delete.
+- **Intro.** Three short pages on first launch; settings can show them again.
+- **Privacy and rating.** Settings explain what leaves the phone, and open the store page. After the second good result the app asks once for a rating (Google Play decides whether to show it).
+
 ## Look and language
 
 - 25 languages: Arabic, English, Spanish, Portuguese, French, German, Italian, Russian, Turkish, Persian, Urdu, Hindi, Bengali, Indonesian, Malay, Chinese, Japanese, Korean, Vietnamese, Thai, Dutch, Polish, Ukrainian, Filipino and Swahili. Arabic, Persian and Urdu are right to left. The app follows the phone's language (English if it doesn't have it); the 🌐 button opens a searchable list. The name under the icon is also translated.
@@ -24,6 +34,8 @@ The app uses [Seed-VC](https://huggingface.co/spaces/Plachta/Seed-VC), an open-s
 - `tool/android_app_names.dart`: writes the app's name in every language for Android (run by the APK workflow)
 - `lib/theme.dart`: colours and the light and dark themes
 - `lib/free_voice.dart`: the voice service (Gradio API on Hugging Face Spaces)
+- `lib/effects.dart`: the offline effects (FFmpeg filters)
+- `lib/history.dart`: My videos
 - `lib/media_tools.dart`: FFmpeg commands to take out and replace a video's sound
 - `lib/settings.dart`: saved settings
 - `assets/icon/`: the launcher icon

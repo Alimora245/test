@@ -7,10 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:in_app_review/in_app_review.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
+import 'effects.dart';
 import 'free_voice.dart';
+import 'history.dart';
 import 'l10n.dart';
 import 'media_tools.dart';
 import 'settings.dart';
@@ -38,6 +42,8 @@ class _VoiceChangerAppState extends State<VoiceChangerApp> {
 
   void _setLanguage(String? code) => setState(() => _settings.languageCode = code);
 
+  void _setSeenIntro(bool seen) => setState(() => _settings.seenIntro = seen);
+
   @override
   Widget build(BuildContext context) {
     final code = _settings.languageCode;
@@ -57,16 +63,19 @@ class _VoiceChangerAppState extends State<VoiceChangerApp> {
       // Arabic devices get Arabic; everything else gets English.
       // The device language if the app has it, otherwise English.
       localeResolutionCallback: (device, _) => S.resolve(device),
-      home: HomeScreen(
-        settings: _settings,
-        onThemeChanged: _setTheme,
-        onLanguageChanged: _setLanguage,
-      ),
+      home: _settings.seenIntro
+          ? HomeScreen(
+              settings: _settings,
+              onThemeChanged: _setTheme,
+              onLanguageChanged: _setLanguage,
+              onShowIntro: () => _setSeenIntro(false),
+            )
+          : IntroScreen(onDone: () => _setSeenIntro(true)),
     );
   }
 }
 
-enum _Step { idle, extracting, converting, merging, done }
+enum _Step { idle, extracting, converting, merging, applying, done }
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -74,11 +83,13 @@ class HomeScreen extends StatefulWidget {
     required this.settings,
     required this.onThemeChanged,
     required this.onLanguageChanged,
+    required this.onShowIntro,
   });
 
   final Settings settings;
   final ValueChanged<ThemeMode> onThemeChanged;
   final ValueChanged<String?> onLanguageChanged;
+  final VoidCallback onShowIntro;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -91,6 +102,7 @@ class _HomeScreenState extends State<HomeScreen> {
       TextEditingController(text: widget.settings.hfToken);
 
   Settings get _settings => widget.settings;
+  late final History _history = History(_settings);
 
   String? _videoPath;
   String? _resultPath;
@@ -98,10 +110,22 @@ class _HomeScreenState extends State<HomeScreen> {
   _Step _step = _Step.idle;
   bool _saved = false;
 
-  bool get _busy =>
-      _step == _Step.extracting || _step == _Step.converting || _step == _Step.merging;
+  /// Which one the player shows once there is a result: the new voice or
+  /// the original.
+  bool _showingNew = true;
 
-  bool get _voiceReady => _settings.referencePath != null && _settings.consent;
+  bool get _busy =>
+      _step == _Step.extracting ||
+      _step == _Step.converting ||
+      _step == _Step.merging ||
+      _step == _Step.applying;
+
+  bool get _aiMode => _settings.aiMode;
+
+  VoiceEffect? get _effect => VoiceEffect.byName(_settings.effect);
+
+  bool get _voiceReady =>
+      _aiMode ? _settings.referencePath != null && _settings.consent : _effect != null;
 
   bool get _ready => _voiceReady && _videoPath != null && !_busy;
 
@@ -153,6 +177,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _resultPath = null;
       _step = _Step.idle;
       _saved = false;
+      _showingNew = true;
     });
     await _setPlayer(file.path);
   }
@@ -203,36 +228,86 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _convert() async {
     final video = _videoPath;
     if (video == null || !_voiceReady) return;
+    final denoise = _settings.denoise;
 
     try {
       final dir = await getTemporaryDirectory();
       final stamp = DateTime.now().millisecondsSinceEpoch;
-      final original = '${dir.path}/original_$stamp.mp3';
       final out = '${dir.path}/changed_$stamp.mp4';
+      final String label;
 
-      setState(() => _step = _Step.extracting);
-      await MediaTools.extractAudio(video, original);
+      if (_aiMode) {
+        label = 'ai';
+        final original = '${dir.path}/original_$stamp.mp3';
+        setState(() => _step = _Step.extracting);
+        await MediaTools.extractAudio(video, original, denoise: denoise);
 
-      setState(() => _step = _Step.converting);
-      final converted = await _changeVoice(await File(original).readAsBytes());
-      final newVoice = '${dir.path}/voice_$stamp.${converted.extension}';
-      await File(newVoice).writeAsBytes(converted.bytes);
+        setState(() => _step = _Step.converting);
+        final converted = await _changeVoice(await File(original).readAsBytes());
+        final newVoice = '${dir.path}/voice_$stamp.${converted.extension}';
+        await File(newVoice).writeAsBytes(converted.bytes);
 
-      setState(() => _step = _Step.merging);
-      await MediaTools.replaceAudio(video, newVoice, out);
+        setState(() => _step = _Step.merging);
+        await MediaTools.replaceAudio(video, newVoice, out);
+      } else {
+        final effect = _effect!;
+        label = effect.name;
+        setState(() => _step = _Step.applying);
+        await Effects.apply(video, out, effect, denoise: denoise);
+      }
 
       setState(() {
         _resultPath = out;
         _step = _Step.done;
         _saved = false;
+        _showingNew = true;
       });
       await _setPlayer(out);
       await _player?.play();
+      await _afterSuccess(out, label);
     } catch (e) {
       if (!mounted) return;
       setState(() => _step = _Step.idle);
       _showError(_describe(e));
     }
+  }
+
+  /// Keeps the video in "My videos" and, after a couple of good results,
+  /// asks once for a rating.
+  Future<void> _afterSuccess(String out, String label) async {
+    try {
+      await _history.add(out, label);
+    } catch (_) {
+      // "My videos" is a convenience; the result is still on screen.
+    }
+    final count = _settings.successCount + 1;
+    _settings.successCount = count;
+    if (count == 2) {
+      try {
+        final review = InAppReview.instance;
+        if (await review.isAvailable()) await review.requestReview();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _share() async {
+    final path = _resultPath;
+    if (path == null) return;
+    await shareVideo(path);
+  }
+
+  Future<void> _compare(bool showNew) async {
+    if (showNew == _showingNew) return;
+    setState(() => _showingNew = showNew);
+    await _setPlayer(showNew ? _resultPath : _videoPath);
+    await _player?.play();
+  }
+
+  void _openHistory() {
+    _player?.pause();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => HistoryScreen(history: _history)),
+    );
   }
 
   Future<void> _save() async {
@@ -255,10 +330,12 @@ class _HomeScreenState extends State<HomeScreen> {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (context) => _SettingsSheet(
         settings: _settings,
         onThemeChanged: widget.onThemeChanged,
         onLanguageChanged: widget.onLanguageChanged,
+        onShowIntro: widget.onShowIntro,
       ),
     );
   }
@@ -280,6 +357,7 @@ class _HomeScreenState extends State<HomeScreen> {
               _Header(
                 active: _busy,
                 onSettings: _openSettings,
+                onHistory: _openHistory,
                 onToggleTheme: () =>
                     widget.onThemeChanged(dark ? ThemeMode.light : ThemeMode.dark),
                 onPickLanguage: () => showLanguagePicker(
@@ -319,6 +397,62 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   List<Widget> _voiceStep(S s) {
+    return [
+      SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<bool>(
+          key: const ValueKey('mode'),
+          showSelectedIcon: false,
+          segments: [
+            ButtonSegment(
+              value: false,
+              icon: const Icon(Icons.auto_fix_high_rounded),
+              label: Text(s.modeEffects, key: const ValueKey('mode-fx'), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
+            ),
+            ButtonSegment(
+              value: true,
+              icon: const Icon(Icons.psychology_rounded),
+              label: Text(s.modeAi, key: const ValueKey('mode-ai'), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
+            ),
+          ],
+          selected: {_aiMode},
+          onSelectionChanged:
+              _busy ? null : (v) => setState(() => _settings.aiMode = v.first),
+        ),
+      ),
+      const SizedBox(height: 14),
+      ...(_aiMode ? _aiVoice(s) : _effectsList(s)),
+    ];
+  }
+
+  List<Widget> _effectsList(S s) {
+    final scheme = Theme.of(context).colorScheme;
+    final chosen = _effect;
+    return [
+      Text(s.effectsHelp, style: TextStyle(color: scheme.onSurfaceVariant, height: 1.5)),
+      const SizedBox(height: 14),
+      GridView.count(
+        crossAxisCount: 3,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 10,
+        crossAxisSpacing: 10,
+        childAspectRatio: 1.05,
+        children: [
+          for (final e in VoiceEffect.values)
+            _EffectTile(
+              key: ValueKey('fx-${e.name}'),
+              effect: e,
+              label: s.effectName(e),
+              selected: e == chosen,
+              onTap: _busy ? null : () => setState(() => _settings.effect = e.name),
+            ),
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> _aiVoice(S s) {
     final scheme = Theme.of(context).colorScheme;
     final name = _settings.referenceName;
     return [
@@ -443,10 +577,35 @@ class _HomeScreenState extends State<HomeScreen> {
         const SizedBox(height: 14),
         _VideoView(controller: player),
       ],
+      if (_resultPath != null && !_busy) ...[
+        const SizedBox(height: 12),
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<bool>(
+            key: const ValueKey('compare'),
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(
+                value: false,
+                icon: const Icon(Icons.history_rounded),
+                label: Text(s.compareOriginal, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
+              ),
+              ButtonSegment(
+                value: true,
+                icon: const Icon(Icons.auto_awesome_rounded),
+                label: Text(s.compareNew, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
+              ),
+            ],
+            selected: {_showingNew},
+            onSelectionChanged: (v) => _compare(v.first),
+          ),
+        ),
+      ],
     ];
   }
 
   String _missingText(S s) {
+    if (!_aiMode) return _effect == null ? s.needEffect : s.needVideo;
     if (_settings.referencePath == null) return s.needSample;
     if (!_settings.consent) return s.needConsent;
     return s.needVideo;
@@ -460,6 +619,15 @@ class _HomeScreenState extends State<HomeScreen> {
       _ => 3,
     };
     return [
+      SwitchListTile(
+        key: const ValueKey('denoise'),
+        value: _settings.denoise,
+        onChanged: _busy ? null : (v) => setState(() => _settings.denoise = v),
+        contentPadding: EdgeInsets.zero,
+        secondary: Icon(Icons.noise_aware_rounded, color: scheme.primary),
+        title: Text(s.denoise, style: const TextStyle(fontSize: 14)),
+      ),
+      const SizedBox(height: 6),
       GlowButton(
         key: const ValueKey('convert'),
         onPressed: _ready ? _convert : null,
@@ -483,7 +651,17 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
-      if (_busy) ...[
+      if (_step == _Step.applying) ...[
+        const SizedBox(height: 18),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: const LinearProgressIndicator(minHeight: 6),
+        ),
+        const SizedBox(height: 12),
+        Text(s.applyingEffect,
+            style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w700)),
+      ],
+      if (_busy && _step != _Step.applying) ...[
         const SizedBox(height: 18),
         Row(
           children: [
@@ -541,13 +719,20 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _startOver,
-                icon: const Icon(Icons.refresh_rounded),
-                label: Text(s.newVideo),
+              child: FilledButton.tonalIcon(
+                key: const ValueKey('share'),
+                onPressed: _share,
+                icon: const Icon(Icons.share_rounded),
+                label: Text(s.share),
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: _startOver,
+          icon: const Icon(Icons.refresh_rounded),
+          label: Text(s.newVideo),
         ),
       ],
     ];
@@ -602,12 +787,14 @@ class _Header extends StatelessWidget {
   const _Header({
     required this.active,
     required this.onSettings,
+    required this.onHistory,
     required this.onToggleTheme,
     required this.onPickLanguage,
   });
 
   final bool active;
   final VoidCallback onSettings;
+  final VoidCallback onHistory;
   final VoidCallback onToggleTheme;
   final VoidCallback onPickLanguage;
 
@@ -642,16 +829,28 @@ class _Header extends StatelessWidget {
               child: ShaderMask(
                 shaderCallback: (r) => AppColors.brandGradient
                     .createShader(r, textDirection: Directionality.of(context)),
-                child: Text(
-                  s.appTitle,
-                  style: const TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    s.appTitle,
+                    maxLines: 1,
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ),
             ),
+            _RoundIconButton(
+              key: const ValueKey('history-button'),
+              tooltip: s.history,
+              onPressed: onHistory,
+              child: Icon(Icons.video_library_rounded, color: scheme.primary, size: 20),
+            ),
+            const SizedBox(width: 6),
             _RoundIconButton(
               key: const ValueKey('language-button'),
               tooltip: s.language,
@@ -1049,11 +1248,13 @@ class _SettingsSheet extends StatefulWidget {
     required this.settings,
     required this.onThemeChanged,
     required this.onLanguageChanged,
+    required this.onShowIntro,
   });
 
   final Settings settings;
   final ValueChanged<ThemeMode> onThemeChanged;
   final ValueChanged<String?> onLanguageChanged;
+  final VoidCallback onShowIntro;
 
   @override
   State<_SettingsSheet> createState() => _SettingsSheetState();
@@ -1065,8 +1266,24 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     final s = S.of(context);
     final settings = widget.settings;
     const label = TextStyle(fontSize: 16, fontWeight: FontWeight.w700);
+    final scheme = Theme.of(context).colorScheme;
+    Widget option(String key, IconData icon, String title, VoidCallback onTap) => Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Material(
+            color: scheme.primary.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(18),
+            child: ListTile(
+              key: ValueKey(key),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+              leading: Icon(icon),
+              title: Text(title),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: onTap,
+            ),
+          ),
+        );
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1129,6 +1346,32 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 ),
               ),
             ),
+            const SizedBox(height: 12),
+            option('privacy', Icons.shield_outlined, s.privacy, () {
+              showDialog<void>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  icon: const Icon(Icons.shield_rounded),
+                  title: Text(s.privacy),
+                  content: SingleChildScrollView(
+                    child: Text(s.privacyText, key: const ValueKey('privacy-text')),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(MaterialLocalizations.of(context).okButtonLabel),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            option('rate', Icons.star_rate_rounded, s.rateApp, () {
+              InAppReview.instance.openStoreListing().catchError((_) {});
+            }),
+            option('show-intro', Icons.slideshow_rounded, s.showIntro, () {
+              Navigator.pop(context);
+              widget.onShowIntro();
+            }),
           ],
         ),
       ),
@@ -1290,6 +1533,440 @@ class _LanguagePickerState extends State<_LanguagePicker> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens the phone's share sheet for a video.
+Future<void> shareVideo(String path) =>
+    SharePlus.instance.share(ShareParams(files: [XFile(path, mimeType: 'video/mp4')]));
+
+IconData effectIcon(VoiceEffect e) => switch (e) {
+      VoiceEffect.robot => Icons.smart_toy_rounded,
+      VoiceEffect.chipmunk => Icons.pets_rounded,
+      VoiceEffect.monster => Icons.whatshot_rounded,
+      VoiceEffect.echo => Icons.landscape_rounded,
+      VoiceEffect.radio => Icons.radio_rounded,
+      VoiceEffect.underwater => Icons.water_rounded,
+      VoiceEffect.alien => Icons.rocket_launch_rounded,
+      VoiceEffect.stadium => Icons.stadium_rounded,
+      VoiceEffect.reverse => Icons.fast_rewind_rounded,
+    };
+
+/// One choice in the grid of effects.
+class _EffectTile extends StatelessWidget {
+  const _EffectTile({
+    super.key,
+    required this.effect,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final VoiceEffect effect;
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  static const _palette = [
+    [AppColors.violet, AppColors.pink],
+    [AppColors.aqua, AppColors.violet],
+    [AppColors.pink, AppColors.amber],
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = _palette[effect.index % _palette.length];
+    final radius = BorderRadius.circular(20);
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          gradient: selected ? LinearGradient(colors: colors) : null,
+          color: selected ? null : scheme.primary.withValues(alpha: 0.08),
+          boxShadow: selected
+              ? [
+                  BoxShadow(
+                    color: colors.first.withValues(alpha: 0.4),
+                    blurRadius: 14,
+                    offset: const Offset(0, 6),
+                  ),
+                ]
+              : null,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: selected ? Colors.white.withValues(alpha: 0.25) : null,
+                      gradient: selected ? null : LinearGradient(colors: colors),
+                    ),
+                    child: Icon(effectIcon(effect), color: Colors.white, size: 22),
+                  ),
+                  const SizedBox(height: 8),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                        color: selected ? Colors.white : scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------- my videos
+
+class HistoryScreen extends StatefulWidget {
+  const HistoryScreen({super.key, required this.history});
+
+  final History history;
+
+  @override
+  State<HistoryScreen> createState() => _HistoryScreenState();
+}
+
+class _HistoryScreenState extends State<HistoryScreen> {
+  late List<HistoryItem> _items = widget.history.items;
+
+  Future<void> _delete(HistoryItem item) async {
+    await widget.history.remove(item);
+    setState(() => _items = widget.history.items);
+  }
+
+  void _play(HistoryItem item) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => _HistoryPlayer(path: item.path),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final loc = MaterialLocalizations.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(s.history, style: const TextStyle(fontWeight: FontWeight.w800)),
+        backgroundColor: Colors.transparent,
+      ),
+      extendBodyBehindAppBar: true,
+      body: _Backdrop(
+        child: SafeArea(
+          child: _items.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const _GradientIcon(
+                          icon: Icons.video_library_rounded,
+                          colors: [AppColors.violet, AppColors.pink],
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          s.historyEmpty,
+                          key: const ValueKey('history-empty'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 16),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: _items.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, i) {
+                    final item = _items[i];
+                    final effect = VoiceEffect.byName(item.label);
+                    final when = '${loc.formatMediumDate(item.created)} · '
+                        '${loc.formatTimeOfDay(TimeOfDay.fromDateTime(item.created))}';
+                    return Material(
+                      color: scheme.surface.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(22),
+                      child: ListTile(
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                        contentPadding: const EdgeInsetsDirectional.only(start: 12, end: 4),
+                        leading: _GradientIcon(
+                          icon: effect == null ? Icons.psychology_rounded : effectIcon(effect),
+                          colors: const [AppColors.violet, AppColors.pink],
+                        ),
+                        title: Text(
+                          effect == null ? s.modeAi : s.effectName(effect),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(when),
+                        onTap: () => _play(item),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: s.share,
+                              icon: const Icon(Icons.share_rounded),
+                              onPressed: () => shareVideo(item.path),
+                            ),
+                            IconButton(
+                              tooltip: s.deleteLabel,
+                              icon: const Icon(Icons.delete_outline_rounded),
+                              onPressed: () => _delete(item),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HistoryPlayer extends StatefulWidget {
+  const _HistoryPlayer({required this.path});
+
+  final String path;
+
+  @override
+  State<_HistoryPlayer> createState() => _HistoryPlayerState();
+}
+
+class _HistoryPlayerState extends State<_HistoryPlayer> {
+  late final VideoPlayerController _player = VideoPlayerController.file(File(widget.path));
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _player.initialize().then((_) async {
+      await _player.setLooping(true);
+      await _player.play();
+      if (mounted) setState(() => _ready = true);
+    }).catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final s = S.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await Gal.putVideo(widget.path);
+      messenger.showSnackBar(SnackBar(content: Text(s.savedMessage)));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('${s.saveFailed}: $e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_ready)
+              _VideoView(controller: _player)
+            else
+              const SizedBox(height: 200, child: Center(child: CircularProgressIndicator())),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _save,
+                    icon: const Icon(Icons.download_rounded),
+                    label: Text(s.save),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => shareVideo(widget.path),
+                    icon: const Icon(Icons.share_rounded),
+                    label: Text(s.share),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ----------------------------------------------------------------- intro
+
+/// Three short pages shown on first launch.
+class IntroScreen extends StatefulWidget {
+  const IntroScreen({super.key, required this.onDone});
+
+  final VoidCallback onDone;
+
+  @override
+  State<IntroScreen> createState() => _IntroScreenState();
+}
+
+class _IntroScreenState extends State<IntroScreen> {
+  final _pages = PageController();
+  int _page = 0;
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  void _next() {
+    if (_page == 2) {
+      widget.onDone();
+    } else {
+      _pages.nextPage(duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final pages = [
+      (Icons.graphic_eq_rounded, s.intro1Title, s.intro1Text, const [AppColors.violet, AppColors.pink]),
+      (Icons.auto_fix_high_rounded, s.intro2Title, s.intro2Text, const [AppColors.aqua, AppColors.violet]),
+      (Icons.verified_user_rounded, s.intro3Title, s.intro3Text, const [AppColors.pink, AppColors.amber]),
+    ];
+    return Scaffold(
+      body: _Backdrop(
+        child: SafeArea(
+          child: Column(
+            children: [
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: TextButton(
+                    key: const ValueKey('intro-skip'),
+                    onPressed: widget.onDone,
+                    child: Text(s.introSkip),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: PageView(
+                  controller: _pages,
+                  onPageChanged: (i) => setState(() => _page = i),
+                  children: [
+                    for (final (icon, title, text, colors) in pages)
+                      SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+                        child: Column(
+                          children: [
+                            Container(
+                              width: 160,
+                              height: 160,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: LinearGradient(colors: colors),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: colors.first.withValues(alpha: 0.45),
+                                    blurRadius: 40,
+                                    offset: const Offset(0, 16),
+                                  ),
+                                ],
+                              ),
+                              child: Icon(icon, size: 80, color: Colors.white),
+                            ),
+                            const SizedBox(height: 40),
+                            Text(
+                              title,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+                            ),
+                            const SizedBox(height: 14),
+                            Text(
+                              text,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 16,
+                                height: 1.5,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var i = 0; i < pages.length; i++)
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 250),
+                      margin: const EdgeInsets.symmetric(horizontal: 4),
+                      width: i == _page ? 26 : 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(4),
+                        gradient: i == _page ? AppColors.brandGradient : null,
+                        color: i == _page ? null : scheme.outlineVariant,
+                      ),
+                    ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+                child: GlowButton(
+                  key: const ValueKey('intro-next'),
+                  onPressed: _next,
+                  icon: _page == 2 ? Icons.rocket_launch_rounded : Icons.arrow_forward_rounded,
+                  label: _page == 2 ? s.introStart : s.introNext,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import 'effects.dart';
 import 'free_voice.dart';
 import 'l10n/translations.dart';
 import 'media_tools.dart';
@@ -78,6 +79,52 @@ class S {
   String get saveFailed => _t('saveFailed');
   String get newVideo => _t('newVideo');
   String get noInternet => _t('noInternet');
+  String get modeAi => _t('modeAi');
+  String get modeEffects => _t('modeEffects');
+  String get effectsHelp => _t('effectsHelp');
+  String get fxRobot => _t('fxRobot');
+  String get fxChipmunk => _t('fxChipmunk');
+  String get fxMonster => _t('fxMonster');
+  String get fxEcho => _t('fxEcho');
+  String get fxRadio => _t('fxRadio');
+  String get fxUnderwater => _t('fxUnderwater');
+  String get fxAlien => _t('fxAlien');
+  String get fxStadium => _t('fxStadium');
+  String get fxReverse => _t('fxReverse');
+  String get needEffect => _t('needEffect');
+  String get denoise => _t('denoise');
+  String get applyingEffect => _t('applyingEffect');
+  String get share => _t('share');
+  String get compareOriginal => _t('compareOriginal');
+  String get compareNew => _t('compareNew');
+  String get history => _t('history');
+  String get historyEmpty => _t('historyEmpty');
+  String get introNext => _t('introNext');
+  String get introStart => _t('introStart');
+  String get introSkip => _t('introSkip');
+  String get intro1Title => _t('intro1Title');
+  String get intro1Text => _t('intro1Text');
+  String get intro2Title => _t('intro2Title');
+  String get intro2Text => _t('intro2Text');
+  String get intro3Title => _t('intro3Title');
+  String get intro3Text => _t('intro3Text');
+  String get privacy => _t('privacy');
+  String get privacyText => _t('privacyText');
+  String get rateApp => _t('rateApp');
+  String get showIntro => _t('showIntro');
+  String get deleteLabel => _t('delete');
+
+  String effectName(VoiceEffect e) => _t(switch (e) {
+        VoiceEffect.robot => 'fxRobot',
+        VoiceEffect.chipmunk => 'fxChipmunk',
+        VoiceEffect.monster => 'fxMonster',
+        VoiceEffect.echo => 'fxEcho',
+        VoiceEffect.radio => 'fxRadio',
+        VoiceEffect.underwater => 'fxUnderwater',
+        VoiceEffect.alien => 'fxAlien',
+        VoiceEffect.stadium => 'fxStadium',
+        VoiceEffect.reverse => 'fxReverse',
+      });
   String unknownError(Object e) => _t('unknownError').replaceAll('{e}', '$e');
 
   String freeVoiceError(FreeVoiceError e) => _t(switch (e) {
@@ -95,6 +142,6 @@ class S {
 
   String mediaError(MediaError e) => _t(switch (e) {
         MediaError.extract => 'errExtract',
-        MediaError.merge => 'errMerge',
+        MediaError.merge || MediaError.effect => 'errMerge',
       });
 }

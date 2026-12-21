@@ -57,4 +57,45 @@ class Settings {
   set hfToken(String value) {
     _prefs.setString('hf_token', value.trim());
   }
+
+  // ------------------------------------------------------------- features
+
+  /// "fx" for offline effects (default) or "ai" for an AI voice.
+  bool get aiMode => _prefs.getString('mode') == 'ai';
+  set aiMode(bool value) {
+    _prefs.setString('mode', value ? 'ai' : 'fx');
+  }
+
+  /// Name of the chosen [VoiceEffect], or null.
+  String? get effect => _prefs.getString('effect');
+  set effect(String? value) {
+    if (value == null) {
+      _prefs.remove('effect');
+    } else {
+      _prefs.setString('effect', value);
+    }
+  }
+
+  bool get denoise => _prefs.getBool('denoise') ?? false;
+  set denoise(bool value) {
+    _prefs.setBool('denoise', value);
+  }
+
+  /// The intro was shown once.
+  bool get seenIntro => _prefs.getBool('seen_intro') ?? false;
+  set seenIntro(bool value) {
+    _prefs.setBool('seen_intro', value);
+  }
+
+  /// How many videos came out well, to ask for a rating at the right time.
+  int get successCount => _prefs.getInt('success_count') ?? 0;
+  set successCount(int value) {
+    _prefs.setInt('success_count', value);
+  }
+
+  /// The finished videos, as JSON (see `history.dart`).
+  String get historyJson => _prefs.getString('history') ?? '[]';
+  set historyJson(String value) {
+    _prefs.setString('history', value);
+  }
 }
