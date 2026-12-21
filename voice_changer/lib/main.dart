@@ -55,8 +55,8 @@ class _VoiceChangerAppState extends State<VoiceChangerApp> {
         GlobalCupertinoLocalizations.delegate,
       ],
       // Arabic devices get Arabic; everything else gets English.
-      localeResolutionCallback: (device, _) =>
-          device?.languageCode == 'ar' ? const Locale('ar') : const Locale('en'),
+      // The device language if the app has it, otherwise English.
+      localeResolutionCallback: (device, _) => S.resolve(device),
       home: HomeScreen(
         settings: _settings,
         onThemeChanged: _setTheme,
@@ -282,8 +282,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 onSettings: _openSettings,
                 onToggleTheme: () =>
                     widget.onThemeChanged(dark ? ThemeMode.light : ThemeMode.dark),
-                onToggleLanguage: () =>
-                    widget.onLanguageChanged(s.isArabic ? 'en' : 'ar'),
+                onPickLanguage: () => showLanguagePicker(
+                  context,
+                  current: _settings.languageCode,
+                  onChanged: widget.onLanguageChanged,
+                ),
               ),
               const SizedBox(height: 20),
               _StepCard(
@@ -600,13 +603,13 @@ class _Header extends StatelessWidget {
     required this.active,
     required this.onSettings,
     required this.onToggleTheme,
-    required this.onToggleLanguage,
+    required this.onPickLanguage,
   });
 
   final bool active;
   final VoidCallback onSettings;
   final VoidCallback onToggleTheme;
-  final VoidCallback onToggleLanguage;
+  final VoidCallback onPickLanguage;
 
   @override
   Widget build(BuildContext context) {
@@ -650,13 +653,10 @@ class _Header extends StatelessWidget {
               ),
             ),
             _RoundIconButton(
-              key: const ValueKey('language-toggle'),
+              key: const ValueKey('language-button'),
               tooltip: s.language,
-              onPressed: onToggleLanguage,
-              child: Text(
-                s.isArabic ? 'EN' : 'ع',
-                style: TextStyle(fontWeight: FontWeight.w800, color: scheme.primary),
-              ),
+              onPressed: onPickLanguage,
+              child: Icon(Icons.translate_rounded, color: scheme.primary, size: 20),
             ),
             const SizedBox(width: 6),
             _RoundIconButton(
@@ -1106,19 +1106,27 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             const SizedBox(height: 20),
             Text(s.language, style: label),
             const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: SegmentedButton<String>(
-                segments: [
-                  ButtonSegment(value: 'system', label: Text(s.languageSystem)),
-                  const ButtonSegment(value: 'ar', label: Text('العربية')),
-                  const ButtonSegment(value: 'en', label: Text('English')),
-                ],
-                selected: {settings.languageCode ?? 'system'},
-                onSelectionChanged: (v) {
-                  widget.onLanguageChanged(v.first == 'system' ? null : v.first);
-                  setState(() {});
-                },
+            Material(
+              color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(18),
+              child: ListTile(
+                key: const ValueKey('settings-language'),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                leading: const Icon(Icons.translate_rounded),
+                title: Text(
+                  settings.languageCode == null
+                      ? '${s.languageSystem} · ${s.languageName}'
+                      : s.languageName,
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => showLanguagePicker(
+                  context,
+                  current: settings.languageCode,
+                  onChanged: (code) {
+                    widget.onLanguageChanged(code);
+                    setState(() {});
+                  },
+                ),
               ),
             ),
           ],
@@ -1196,6 +1204,92 @@ class _VideoViewState extends State<_VideoView> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bottom sheet listing every language, with a search box. [current] is the
+/// chosen language code, or null for the device language.
+Future<void> showLanguagePicker(
+  BuildContext context, {
+  required String? current,
+  required ValueChanged<String?> onChanged,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (context) => _LanguagePicker(current: current, onChanged: onChanged),
+  );
+}
+
+class _LanguagePicker extends StatefulWidget {
+  const _LanguagePicker({required this.current, required this.onChanged});
+
+  final String? current;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  State<_LanguagePicker> createState() => _LanguagePickerState();
+}
+
+class _LanguagePickerState extends State<_LanguagePicker> {
+  String _query = '';
+
+  void _pick(String? code) {
+    widget.onChanged(code);
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final q = _query.trim().toLowerCase();
+    final entries = languageNames.entries
+        .where((e) => q.isEmpty || e.value.toLowerCase().contains(q) || e.key.startsWith(q))
+        .toList();
+    final deviceCode =
+        S.resolve(WidgetsBinding.instance.platformDispatcher.locale).languageCode;
+    Widget tile(String? code, String title, {String? subtitle}) {
+      final selected = widget.current == code;
+      return ListTile(
+        key: ValueKey('lang-${code ?? 'system'}'),
+        title: Text(title, style: TextStyle(fontWeight: selected ? FontWeight.w700 : null)),
+        subtitle: subtitle == null ? null : Text(subtitle),
+        trailing: selected ? Icon(Icons.check_circle_rounded, color: scheme.primary) : null,
+        onTap: () => _pick(code),
+      );
+    }
+
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.75,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: TextField(
+                key: const ValueKey('language-search'),
+                decoration: InputDecoration(
+                  hintText: s.searchLanguage,
+                  prefixIcon: const Icon(Icons.search_rounded),
+                ),
+                onChanged: (v) => setState(() => _query = v),
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                children: [
+                  if (q.isEmpty)
+                    tile(null, s.languageSystem, subtitle: languageNames[deviceCode]),
+                  for (final e in entries) tile(e.key, e.value),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

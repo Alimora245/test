@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:voice_changer/l10n/translations.dart';
 import 'package:voice_changer/main.dart';
 import 'package:voice_changer/settings.dart';
 
@@ -51,7 +52,8 @@ void main() {
     expect(convertEnabled(tester), isFalse);
   });
 
-  testWidgets('English on a non-Arabic device, and the language button switches', (tester) async {
+  testWidgets('English on a non-Arabic device; the language list switches and searches',
+      (tester) async {
     final settings = await load(tester, {});
     await tester.pumpWidget(VoiceChangerApp(settings: settings));
     await tester.pump();
@@ -59,11 +61,44 @@ void main() {
     expect(find.text('Voice Changer'), findsOneWidget);
     expect(missing(tester), 'Choose a voice recording in step 1.');
 
-    await tester.tap(find.byKey(const ValueKey('language-toggle')));
+    await tester.tap(find.byKey(const ValueKey('language-button')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(settings.languageCode, 'ar');
-    expect(find.text('مغيّر الصوت'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.enterText(find.byKey(const ValueKey('language-search')), 'deu');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('lang-de')), findsOneWidget);
+    expect(find.byKey(const ValueKey('lang-fr')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('lang-de')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(settings.languageCode, 'de');
+    expect(find.text('Stimmenwandler'), findsOneWidget);
+  });
+
+  testWidgets('every language shows the whole screen without overflow', (tester) async {
+    for (final code in languageNames.keys) {
+      final settings = await load(tester, {'language': code});
+      await tester.pumpWidget(VoiceChangerApp(key: ValueKey(code), settings: settings));
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: code);
+      expect(find.text(translations[code]!['appTitle']!), findsWidgets, reason: code);
+      final rtl = const {'ar', 'fa', 'ur'}.contains(code);
+      expect(Directionality.of(tester.element(find.byType(GlowButton))),
+          rtl ? TextDirection.rtl : TextDirection.ltr,
+          reason: code);
+    }
+  });
+
+  test('every language has every text', () {
+    final keys = translations['en']!.keys.toSet();
+    for (final entry in translations.entries) {
+      expect(entry.value.keys.toSet(), keys, reason: entry.key);
+      for (final v in entry.value.values) {
+        expect(v.trim(), isNotEmpty, reason: entry.key);
+      }
+    }
+    expect(translations.keys.toSet(), languageNames.keys.toSet());
   });
 
   testWidgets('theme button switches between light and dark', (tester) async {
@@ -91,8 +126,12 @@ void main() {
     await tester.pump();
     expect(settings.themeMode, ThemeMode.dark);
 
-    await tester.tap(find.text('Device'));
+    await tester.tap(find.byKey(const ValueKey('settings-language')));
     await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.byKey(const ValueKey('lang-system')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
     expect(settings.languageCode, isNull);
   });
 }

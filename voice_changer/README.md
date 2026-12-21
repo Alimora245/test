@@ -12,14 +12,16 @@ The app uses [Seed-VC](https://huggingface.co/spaces/Plachta/Seed-VC), an open-s
 
 ## Look and language
 
-- Arabic (right to left) and English. It follows the device language; the "EN / ع" button or the settings sheet switches it.
+- 25 languages: Arabic, English, Spanish, Portuguese, French, German, Italian, Russian, Turkish, Persian, Urdu, Hindi, Bengali, Indonesian, Malay, Chinese, Japanese, Korean, Vietnamese, Thai, Dutch, Polish, Ukrainian, Filipino and Swahili. Arabic, Persian and Urdu are right to left. The app follows the phone's language (English if it doesn't have it); the 🌐 button opens a searchable list. The name under the icon is also translated.
+- Texts are in `lib/l10n/translations.dart`. To add a language, add a block with every key, add its name to `languageNames`, and run the tests: they check that every language has every text and that the screen fits in each one.
 - Light, dark or automatic theme: the sun/moon button or the settings sheet.
 - Violet, pink and aqua colours that match the launcher icon.
 
 ## Files
 
 - `lib/main.dart`: the screen and its widgets
-- `lib/l10n.dart`: all text in Arabic and English
+- `lib/l10n.dart` and `lib/l10n/translations.dart`: all text in 25 languages
+- `tool/android_app_names.dart`: writes the app's name in every language for Android (run by the APK workflow)
 - `lib/theme.dart`: colours and the light and dark themes
 - `lib/free_voice.dart`: the voice service (Gradio API on Hugging Face Spaces)
 - `lib/media_tools.dart`: FFmpeg commands to take out and replace a video's sound
